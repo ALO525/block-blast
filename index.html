@@ -550,8 +550,8 @@ body.daily-mode .daily-badge { display: inline; }
       <button class="btn" id="settings-theme" style="padding: 8px 14px; font-size: 13px;">Monochrome</button>
     </div>
     <div class="setting-row">
-      <span>Haptics</span>
-      <button class="toggle" id="settings-haptics" aria-label="Toggle haptics"></button>
+      <span>Feedback<br><small style="color: var(--text-dim); font-weight: 400;">Sound + vibration</small></span>
+      <button class="toggle" id="settings-haptics" aria-label="Toggle feedback"></button>
     </div>
     <div class="setting-row">
       <span>Reset stats</span>
@@ -686,9 +686,43 @@ function dailySeed() {
   return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
 }
 
-function buzz(ms) {
+let audioCtx = null;
+function playTick(freq, duration, gain) {
+  try {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx = new Ctx();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(gain, now + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(g).connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  } catch {}
+}
+
+const BUZZ = {
+  place:    { vib: 8,           freq: 620, dur: 0.035, gain: 0.05 },
+  clear:    { vib: 30,          freq: 480, dur: 0.08,  gain: 0.07 },
+  bigclear: { vib: 60,          freq: 520, dur: 0.12,  gain: 0.09 },
+  perfect:  { vib: 80,          freq: 880, dur: 0.18,  gain: 0.10 },
+  over:     { vib: [60,40,120], freq: 220, dur: 0.22,  gain: 0.08 },
+  invalid:  { vib: 15,          freq: 180, dur: 0.07,  gain: 0.06 },
+};
+
+function buzz(kind) {
   if (!hapticsOn) return;
-  if (navigator.vibrate) navigator.vibrate(ms);
+  const c = typeof kind === 'string' ? (BUZZ[kind] || BUZZ.place) : BUZZ.place;
+  if (navigator.vibrate) navigator.vibrate(c.vib);
+  playTick(c.freq, c.dur, c.gain);
 }
 
 // === DOM refs ===
@@ -731,7 +765,7 @@ settingsHapticsBtn.onclick = () => {
   hapticsOn = !hapticsOn;
   localStorage.setItem('bb-haptics', hapticsOn ? '1' : '0');
   refreshSettings();
-  if (hapticsOn) buzz(20);
+  if (hapticsOn) buzz('place');
 };
 document.getElementById('settings-btn').onclick = () => {
   refreshSettings();
@@ -1027,7 +1061,7 @@ function endDrag() {
     tray[slotRef.idx].used = true;
     sourceEl.remove();
     renderHold();
-    buzz(8);
+    buzz('place');
     dragging = null;
     postSettle();
     return;
@@ -1048,7 +1082,7 @@ function endDrag() {
     sourceEl.classList.remove('shake');
     void sourceEl.offsetWidth;
     sourceEl.classList.add('shake');
-    buzz(15);
+    buzz('invalid');
   }
   dragging = null;
 }
@@ -1060,7 +1094,7 @@ function placePiece(piece, row, col, color) {
   }
   renderBoard();
   addScore(piece.length);
-  buzz(8);
+  buzz('place');
 }
 
 function findFullLines() {
@@ -1109,11 +1143,11 @@ function afterPlace() {
       const bonus = (6 * totalLines + (totalLines > 1 ? (totalLines - 1) * 4 : 0)) * mult;
       addScore(bonus);
       updateStreakBadge();
-      buzz(25 + 10 * totalLines);
+      buzz(totalLines >= 3 ? 'bigclear' : 'clear');
       if (isBoardEmpty()) {
         addScore(50);
         flashPerfect();
-        buzz(80);
+        buzz('perfect');
         stats.perfect++;
         unlock('perfect');
       }
@@ -1218,7 +1252,7 @@ function showGameOver() {
   finalScoreEl.textContent = score;
   overlayEl.classList.add('show');
   boardEl.style.opacity = '0.5';
-  buzz([60, 40, 120]);
+  buzz('over');
   stats.games++;
   stats.total += score;
   saveStats();
